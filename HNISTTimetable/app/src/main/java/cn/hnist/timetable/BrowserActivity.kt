@@ -40,6 +40,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import cn.hnist.timetable.data.TimetableRepo
+import cn.hnist.timetable.importer.ExpImporter
 import cn.hnist.timetable.ui.EdgeToEdge
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
@@ -67,7 +68,10 @@ class BrowserActivity : AppCompatActivity() {
             "教务系统" to "https://bkjw.hnist.cn/",
             "本学期课表" to "https://bkjw.hnist.cn/student/personalSenate/giveLessonInfo/thisSemesterSchedule/weekLySchedule",
             "信息中心" to "https://ic.hnist.cn/",
-            "实验课系统" to "http://211.69.224.126:7100/BaseInfo/Index/"
+            // 校内直连（校园网/校园卡网络下可用）
+            "实验课系统" to "http://211.69.224.126:7100/BaseInfo/Index/",
+            // 校外必须经学校 WebVPN 的加密路径访问（host 用 AES-128-CFB 混淆后拼进路径）
+            "实验课系统（校外）" to ExpImporter.vpnUrl("/BaseInfo/Index/")
         )
 
         /** 电脑模式下强制使用的排版宽度（CSS 像素），和普通笔记本浏览器差不多。 */

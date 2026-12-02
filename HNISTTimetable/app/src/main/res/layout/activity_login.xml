@@ -119,6 +119,25 @@
                 android:textSize="16sp"
                 app:cornerRadius="27dp" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnQrLogin"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="10dp"
+                android:text="企业微信扫码登录（免密码）"
+                android:textSize="15sp"
+                app:cornerRadius="24dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:text="短信二次认证被学校流控时用扫码登录：打开官方登录页后自动切到企业微信二维码，扫码确认后自动继续导入"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

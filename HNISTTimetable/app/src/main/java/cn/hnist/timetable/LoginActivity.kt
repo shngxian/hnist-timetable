@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import cn.hnist.timetable.data.TimetableRepo
 import cn.hnist.timetable.importer.ExpImporter
+import cn.hnist.timetable.importer.LabSheetImporter
 import cn.hnist.timetable.importer.UrpParser
 import cn.hnist.timetable.reminder.Reminders
 import cn.hnist.timetable.ui.EdgeToEdge
@@ -93,13 +94,19 @@ class LoginActivity : AppCompatActivity() {
     private var lastExtractError = ""
     private var username = ""
     private var password = ""
+    private var qrLoginMode = false
     private var deadlineDialog: AlertDialog? = null
 
     private val longWaitRunnable = Runnable {
         if (importing && !finished && !extractPolling) {
             setStatus(
-                "等待时间较长。如果下方网页停在登录页，请在网页里手动登录；" +
-                    "如果网页已经显示课表却没有继续，请点“重新导入”。",
+                if (qrLoginMode) {
+                    "等了比较久：请确认已用企业微信扫码并在手机上点了确认；" +
+                        "二维码失效可点“重新导入”刷新，或改用学号密码登录。"
+                } else {
+                    "等待时间较长。如果下方网页停在登录页，请在网页里手动登录；" +
+                        "如果网页已经显示课表却没有继续，请点“重新导入”。"
+                },
                 warn = true
             )
             btnRetry.isVisible = true
@@ -141,9 +148,10 @@ class LoginActivity : AppCompatActivity() {
 
         setupWebView()
         btnImport.setOnClickListener { startImport() }
+        findViewById<MaterialButton>(R.id.btnQrLogin).setOnClickListener { startImport(useQr = true) }
         etPass.setOnEditorActionListener { _, _, _ -> startImport(); true }
         btnCancel.setOnClickListener { showForm() }
-        btnRetry.setOnClickListener { startImport() }
+        btnRetry.setOnClickListener { startImport(qrLoginMode) }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -272,7 +280,7 @@ class LoginActivity : AppCompatActivity() {
             .setPositiveButton("继续等待") { _, _ ->
                 handler.postDelayed(deadlineRunnable, IMPORT_DEADLINE_MS)
             }
-            .setNeutralButton("重新导入") { _, _ -> startImport() }
+            .setNeutralButton("重新导入") { _, _ -> startImport(qrLoginMode) }
             .setNegativeButton("取消导入") { _, _ -> showForm() }
             .setOnCancelListener { handler.postDelayed(deadlineRunnable, IMPORT_DEADLINE_MS) }
             .show()
@@ -280,26 +288,31 @@ class LoginActivity : AppCompatActivity() {
 
     // ---------- 导入流程 ----------
 
-    private fun startImport() {
+    private fun startImport(useQr: Boolean = false) {
+        qrLoginMode = useQr
         username = etUser.text?.toString()?.trim().orEmpty()
         password = etPass.text?.toString().orEmpty()
         tilUser.error = null
         tilPass.error = null
-        if (username.isEmpty()) {
-            showForm()
-            tilUser.error = "请输入学号"
-            return
-        }
-        if (password.isEmpty()) {
-            showForm()
-            tilPass.error = "请输入密码"
-            return
+        if (!useQr) {
+            if (username.isEmpty()) {
+                showForm()
+                tilUser.error = "请输入学号"
+                return
+            }
+            if (password.isEmpty()) {
+                showForm()
+                tilPass.error = "请输入密码"
+                return
+            }
         }
         hideKeyboard()
 
-        repo.lastStudentId = username
-        repo.rememberPassword = cbRemember.isChecked
-        repo.savedPassword = if (cbRemember.isChecked) password else ""
+        if (username.isNotEmpty()) repo.lastStudentId = username
+        if (!useQr) {
+            repo.rememberPassword = cbRemember.isChecked
+            repo.savedPassword = if (cbRemember.isChecked) password else ""
+        }
 
         stopImport()
         // 教务页面可能被 WebView 缓存数周之久（旧页面顶栏的“第 N 周”会让开学日期错位数周），
@@ -315,15 +328,45 @@ class LoginActivity : AppCompatActivity() {
         lastExtractError = ""
 
         showImportPanel()
-        setStatus("正在连接教务系统…")
+        setStatus(if (useQr) "正在打开统一身份认证扫码登录…" else "正在连接教务系统…")
 
-        // 清掉旧会话，保证导入的是当前输入账号的课表
-        CookieManager.getInstance().removeAllCookies {
+        // 清掉旧会话，保证导入的是当前输入账号的课表；但要保留 vpn.hnist.cn 的校外登录票据，
+        // 这样导入完主课表再去“导入实验课”时不用重新登录/扫码 VPN。
+        clearLoginCookies {
             webView.clearHistory()
             webView.loadUrl(CURRICULUM_URL)
         }
         handler.postDelayed(longWaitRunnable, LONG_WAIT_MS)
         handler.postDelayed(deadlineRunnable, IMPORT_DEADLINE_MS)
+    }
+
+    /**
+     * 清登录会话，但保留学校 WebVPN（vpn.hnist.cn）的票据 Cookie：
+     * 先读出 VPN 的 Cookie 字符串，清空后用同一个 CookieManager 原样写回。
+     * （WebVPN 票据是 HttpOnly，由 WebView 的 CookieManager 读写，不走网页 JS。）
+     */
+    private fun clearLoginCookies(done: () -> Unit) {
+        val cm = CookieManager.getInstance()
+        val vpnCookies = cm.getCookie("https://${ExpImporter.VPN_HOST}").orEmpty()
+        val pairs = vpnCookies.split(";").map { it.trim() }.filter { it.contains("=") }
+        cm.removeAllCookies {
+            if (pairs.isEmpty()) {
+                done()
+                return@removeAllCookies
+            }
+            var left = pairs.size
+            for (pair in pairs) {
+                cm.setCookie(
+                    "https://${ExpImporter.VPN_HOST}",
+                    "$pair; Path=/; Domain=.${ExpImporter.VPN_HOST}; Secure; HttpOnly"
+                ) {
+                    if (--left == 0) {
+                        cm.flush()
+                        done()
+                    }
+                }
+            }
+        }
     }
 
     /** 根据当前页面地址决定下一步。 */
@@ -340,7 +383,15 @@ class LoginActivity : AppCompatActivity() {
 
         when {
             host == SSO_HOST && path.contains("login") -> {
-                if (!autoLoginAttempted) {
+                if (qrLoginMode) {
+                    if (!autoLoginAttempted) {
+                        autoLoginAttempted = true
+                        setStatus("请用企业微信扫描下方二维码登录（扫码确认后会自动继续）")
+                        injectQrLogin(view)
+                    } else {
+                        setStatus("请在下方网页用企业微信扫码登录；二维码失效可点“重新导入”刷新", warn = true)
+                    }
+                } else if (!autoLoginAttempted) {
                     autoLoginAttempted = true
                     setStatus("正在登录统一身份认证…")
                     injectLogin(view)
@@ -369,6 +420,35 @@ class LoginActivity : AppCompatActivity() {
                 view.loadUrl(CURRICULUM_URL)
             }
         }
+    }
+
+    /**
+     * 扫码登录：学校统一认证登录页默认是账号登录，企业微信二维码藏在右上角的
+     * “扫码”角标里（手机版布局）。页面加载完自动点这个角标切到二维码视图；
+     * 用户扫码确认后 CAS 会带着登录态跳到教务系统，后面的流程和账号登录完全一样。
+     */
+    private fun injectQrLogin(view: WebView) {
+        val js = """
+            (function () {
+              function showQr() {
+                try {
+                  var c = document.querySelector('.login-container');
+                  var b = document.querySelector('.qr-corner-btn');
+                  if (c && b && c.className.indexOf('show-qr') < 0) { b.click(); }
+                  if (c && c.className.indexOf('show-qr') < 0) { c.className += ' show-qr'; }
+                  var t = document.querySelector('.tab-btn[data-tab="scan"]');
+                  if (t) { t.click(); }
+                  var q = document.getElementById('qacode');
+                  if (q && q.offsetHeight > 0) { window.scrollTo(0, 0); }
+                } catch (e) {}
+              }
+              showQr();
+              setTimeout(showQr, 600);
+              setTimeout(showQr, 1600);
+              return 'ok';
+            })()
+        """.trimIndent()
+        view.evaluateJavascript(js, null)
     }
 
     private fun injectLogin(view: WebView) {
@@ -503,7 +583,9 @@ class LoginActivity : AppCompatActivity() {
             // 手动添加的课程和实验课不属于教务系统数据，重新导入课表时保留它们
             val previous = repo.load()
             val preserved = previous?.courses?.filter {
-                it.courseNumber == ExpImporter.MANUAL_COURSE_NUMBER || it.courseNumber == ExpImporter.EXP_COURSE_NUMBER
+                it.courseNumber == ExpImporter.MANUAL_COURSE_NUMBER ||
+                    it.courseNumber == ExpImporter.EXP_COURSE_NUMBER ||
+                    it.courseNumber == LabSheetImporter.XLSX_COURSE_NUMBER
             } ?: emptyList()
             var finalTimetable = if (preserved.isEmpty()) timetable
             else timetable.copy(

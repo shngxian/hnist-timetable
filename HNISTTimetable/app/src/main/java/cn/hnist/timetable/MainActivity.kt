@@ -32,6 +32,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import cn.hnist.timetable.data.TimetableRepo
 import cn.hnist.timetable.importer.ExpImporter
+import cn.hnist.timetable.importer.LabSheetImporter
 import cn.hnist.timetable.model.Course
 import cn.hnist.timetable.model.Timetable
 import cn.hnist.timetable.reminder.Reminders
@@ -658,10 +659,14 @@ class MainActivity : AppCompatActivity() {
         addRow(rows, "周次", course.weekDesc.ifBlank { weeksSummary(course.weeks) })
         if (course.teacher.isNotBlank()) addRow(rows, "教师", course.teacher)
         if (course.locationFull.isNotBlank()) addRow(rows, "地点", course.locationFull)
+        if (course.note.isNotBlank()) addRow(rows, "备注", course.note)
         if (!course.isInWeek(selectedWeek)) addRow(rows, "提示", "本周（第${selectedWeek}周）没有这节课")
 
         // 手动添加的课程和导入的实验课可以删除（教务系统导入的课删了也没意义，重新导入会回来）
-        if (course.courseNumber == ExpImporter.MANUAL_COURSE_NUMBER || course.courseNumber == ExpImporter.EXP_COURSE_NUMBER) {
+        if (course.courseNumber == ExpImporter.MANUAL_COURSE_NUMBER ||
+            course.courseNumber == ExpImporter.EXP_COURSE_NUMBER ||
+            course.courseNumber == LabSheetImporter.XLSX_COURSE_NUMBER
+        ) {
             val del = com.google.android.material.button.MaterialButton(this).apply {
                 text = "删除这门课"
                 setTextColor(0xFFB71C1C.toInt())
@@ -759,6 +764,7 @@ class MainActivity : AppCompatActivity() {
             R.id.action_reminder -> showReminderDialog()
             R.id.action_reimport -> openImport()
             R.id.action_import_exp -> startActivity(android.content.Intent(this, ExpImportActivity::class.java))
+            R.id.action_import_xlsx -> startActivity(Intent(this, XlsxImportActivity::class.java))
             R.id.action_semester -> showSemesterDialog()
             R.id.action_background -> pickBackground.launch("image/*")
             R.id.action_bg_overlay -> showOverlayDialog()

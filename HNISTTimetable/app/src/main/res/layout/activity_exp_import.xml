@@ -16,6 +16,7 @@
         app:title="导入实验课" />
 
     <ScrollView
+        android:id="@+id/formScroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -102,6 +103,44 @@
                 android:layout_marginTop="6dp"
                 android:text="记住密码（仅保存在本机）" />
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="连接方式"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/rgMode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.radiobutton.MaterialRadioButton
+                    android:id="@+id/rbDirect"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:checked="true"
+                    android:text="校内直连" />
+
+                <com.google.android.material.radiobutton.MaterialRadioButton
+                    android:id="@+id/rbVpn"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="校外（VPN）" />
+            </RadioGroup>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="校内直连：手机连着校园网/校园卡网络时用。校外（VPN）：在家或用流量时用，会先打开学校 WebVPN 登录页（统一身份认证，可能需要短信/企业微信二次认证）。"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnImport"
                 android:layout_width="match_parent"
@@ -134,9 +173,64 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="22dp"
                 android:lineSpacingExtra="3dp"
-                android:text="· 需要先导入课表，实验课会合并进去\n· 实验课的账号密码不一定和教务系统相同，首次使用可在电脑上先登录一次确认\n· 想自己选/退实验，用“湖理网站”里的“实验课系统”入口"
+                android:text="· 需要先导入课表，实验课会合并进去\n· 校外访问不了实验课系统，必须先在“校外（VPN）”里登录学校 WebVPN（可用账号密码或点“扫码登录”）；登录一次后会话留在本机\n· 实验课的账号密码不一定和教务系统相同，首次使用可在电脑上先登录一次确认\n· 想自己选/退实验，用“湖理网站”里的“实验课系统（校外）”入口"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
     </ScrollView>
+
+    <!-- 校外模式：登录学校 WebVPN + 打开实验课系统 -->
+    <LinearLayout
+        android:id="@+id/vpnPanel"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvVpnStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="20dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="10dp"
+            android:text="正在打开校园 WebVPN，请用统一身份认证登录…"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <WebView
+            android:id="@+id/webView"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="12dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnVpnMode"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="扫码登录" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnVpnCancel"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:text="取消" />
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

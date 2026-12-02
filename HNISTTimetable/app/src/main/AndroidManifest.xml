@@ -49,6 +49,12 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".XlsxImportActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".BrowserActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:exported="false"

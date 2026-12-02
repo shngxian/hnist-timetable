@@ -18,7 +18,13 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * 实验课一键导入（湖南理工学院教学信息化管理系统，实验选课 211.69.224.126:7100）。
  *
- * 流程与网页端一致：
+ * 两条访问通路（[ExpImportActivity] 里可选）：
+ *  - 校内直连：手机在校园网/校园卡网络下，直接走下面的 [fetchSessions]；
+ *  - 校外 WebVPN：家里/流量访问不了内网，必须经 `vpn.hnist.cn` 加密转发。见 [vpnUrl] /
+ *    [buildVpnFetchJs]：在 WebView 里登录学校 WebVPN，再在页面内用 fetch 走同源代理，
+ *    由浏览器的 Cookie 自动完成 WebVPN 票据 + ASP.NET 会话，不搬 Cookie。
+ *
+ * 网页端接口流程（两条通路相同）：
  *  1. POST /BaseInfo/Login/ValidateLogin（uname + 加密密码，密码 = AES-ECB 后做两次 base64）
  *  2. POST /BaseInfo/Login/GetRoleUser（选择学生角色，建立会话）
  *  3. POST /XPK/StuCourseElectiveLook/LoadTableInfo（本学期已选的全部实验，即“课表查看”页）
@@ -31,8 +37,26 @@ object ExpImporter {
     /** 手动添加课程的标记：重新导入课表时会被保留。 */
     const val MANUAL_COURSE_NUMBER = "MANUAL"
 
+    // ---- 校内直连（校园网 / 办了校园卡才能访问的 211.69.224.126:7100）----
     private const val HOST = "http://211.69.224.126:7100"
     private const val AES_KEY = "1234567891234567"
+
+    // ---- 校外：学校 WebVPN（网瑞达 wengine-vpn，vpn.hnist.cn）----
+    /** 实验课系统所在的内网主机与端口（校外必须经 WebVPN 才能访问）。 */
+    const val EXP_HOST = "211.69.224.126"
+    const val EXP_PORT = 7100
+    const val EXP_SCHEME = "http"
+
+    /** 学校 WebVPN 域名（校外访问内网系统的唯一入口）。 */
+    const val VPN_HOST = "vpn.hnist.cn"
+
+    /**
+     * WebVPN 网页端 `__vpn_host_crypt_key` / `__vpn_host_crypt_iv` 的值（vpn.hnist.cn 实抓）。
+     * 注意：不同学校的网瑞达 WebVPN 这个常量不同（常见默认值是全小写 wrdvpnisthebest!），
+     * 我校登录页里下发的是大写 WRD 的版本；单测用真实 token 校验过。
+     */
+    private const val VPN_KEY = "WRDvpnisthebest!"
+    private const val VPN_IV = "WRDvpnisthebest!"
 
     class ExpImportException(message: String) : Exception(message)
 
@@ -60,6 +84,139 @@ object ExpImporter {
         val b64 = java.util.Base64.getEncoder()
         val first = b64.encodeToString(cipher.doFinal(raw.toByteArray(Charsets.UTF_8)))
         return b64.encodeToString(first.toByteArray(Charsets.UTF_8))
+    }
+
+    // ---------- 校外：WebVPN 地址改写（网瑞达 wengine-vpn） ----------
+    //
+    // 校外（家里/流量）访问不了内网 211.69.224.126:7100，必须先经学校 WebVPN：
+    //   https://vpn.hnist.cn/{scheme}[-{port}]/{hex(IV + AES-128-CFB(host))}/{原路径}
+    // 其中 WebVPN 的 host 加密是 AES-128-CFB、key=IV=学校登录页下发的常量（不是机密，
+    // 只用于防扫站），与网页端 main.js 的 host_crypt 完全一致；用真实 token 单测校验。
+
+    /**
+     * 把内网主机名映射成 WebVPN 的加密路径段：`hex(IV + AES-128-CFB(host))`。
+     *
+     * AES/ECB 只用来实现 CFB-128 的密钥流（keystream = AES-ECB(上一密文块)，首块用 IV），
+     * 这样不依赖具体 Provider 对 "AES/CFB/NoPadding" 的支持，Android 各版本结果一致。
+     */
+    fun vpnHostToken(host: String, key: String = VPN_KEY, iv: String = VPN_IV): String {
+        val keyBytes = key.toByteArray(Charsets.UTF_8)
+        val ivBytes = iv.toByteArray(Charsets.UTF_8)
+        require(keyBytes.size == 16 && ivBytes.size == 16) { "WebVPN key/iv 必须是 16 字节" }
+        val ecb = Cipher.getInstance("AES/ECB/NoPadding")
+        ecb.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"))
+        val plain = host.toByteArray(Charsets.UTF_8)
+        val out = ByteArray(plain.size)
+        var feedback = ivBytes.copyOf()
+        var offset = 0
+        while (offset < plain.size) {
+            val keystream = ecb.doFinal(feedback)
+            val n = minOf(16, plain.size - offset)
+            val block = ByteArray(16)
+            for (i in 0 until n) {
+                out[offset + i] = (plain[offset + i].toInt() xor keystream[i].toInt()).toByte()
+                block[i] = out[offset + i]
+            }
+            feedback = block
+            offset += n
+        }
+        return (ivBytes + out).toHex()
+    }
+
+    private fun ByteArray.toHex(): String =
+        joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    /** 校外 WebVPN 登录页（会跳到学校统一身份认证）。 */
+    fun vpnLoginUrl(): String = "https://$VPN_HOST/login"
+
+    /** 校外 WebVPN 门户首页：已登录会停在门户，未登录会被重定向到登录页（用于静默探测会话）。 */
+    fun vpnHomeUrl(): String = "https://$VPN_HOST/"
+
+    /** 实验课系统经 WebVPN 的基础地址（不含后续路径）。 */
+    fun vpnBaseUrl(
+        host: String = EXP_HOST,
+        port: Int = EXP_PORT,
+        scheme: String = EXP_SCHEME
+    ): String {
+        val portPart = if (port in 1..65535) "-$port" else ""
+        return "https://$VPN_HOST/$scheme$portPart/${vpnHostToken(host)}"
+    }
+
+    /**
+     * 把内网路径改写成校外可访问的 WebVPN 地址。
+     * 例：`/BaseInfo/Index/` → `https://vpn.hnist.cn/http-7100/<token>/BaseInfo/Index/`
+     */
+    fun vpnUrl(
+        path: String,
+        host: String = EXP_HOST,
+        port: Int = EXP_PORT,
+        scheme: String = EXP_SCHEME
+    ): String {
+        val p = if (path.startsWith("/")) path else "/$path"
+        return vpnBaseUrl(host, port, scheme) + p
+    }
+
+    /**
+     * 校外模式在 WebView 里执行的三步抓取脚本（与校内直连同一套接口）。
+     *
+     * 必须放在 WebVPN 页面里跑：fetch 是同源（vpn.hnist.cn）请求，浏览器会自动带上
+     * WebVPN 的登录票据和实验系统的 ASP.NET 会话 Cookie，不需要在 App 里搬 Cookie。
+     * 结果通过 `ExpBridge.ok(JSON)` / `ExpBridge.fail(JSON)` 回调给 ExpImportActivity。
+     */
+    fun buildVpnFetchJs(uname: String, password: String): String {
+        val base = JSONObject.quote(vpnBaseUrl())
+        val user = JSONObject.quote(uname)
+        val pwd = JSONObject.quote(encryptPassword(password))
+        return """
+            (function () {
+              var base = $base, user = $user, pwd = $pwd;
+              function post(path, body) {
+                return fetch(base + path, {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'X-Requested-With': 'XMLHttpRequest'
+                  },
+                  body: body
+                }).then(function (r) {
+                  return r.text().then(function (t) {
+                    return { status: r.status, url: r.url || '', text: t };
+                  });
+                });
+              }
+              function expired(r) { return r.status === 401 || r.status === 403 || /\/login(\?|$)/.test(r.url); }
+              post('/BaseInfo/Login/ValidateLogin',
+                   'uname=' + encodeURIComponent(user) + '&pwd=' + encodeURIComponent(pwd) + '&checkcode=')
+                .then(function (r) {
+                  if (expired(r)) { ExpBridge.fail(JSON.stringify({ kind: 'vpn', message: '' })); return null; }
+                  var login;
+                  try { login = JSON.parse(r.text); }
+                  catch (e) { ExpBridge.fail(JSON.stringify({ kind: 'bad', message: '' })); return null; }
+                  if (!login.IsSuccess) {
+                    ExpBridge.fail(JSON.stringify({ kind: 'login', message: login.Data || '' }));
+                    return null;
+                  }
+                  return post('/BaseInfo/Login/GetRoleUser', 'user=' + encodeURIComponent(user) + '&js=')
+                    .then(function () {
+                      return post('/XPK/StuCourseElectiveLook/LoadTableInfo',
+                                  'page=1&rows=200&CourseID=&weeks=&labID=&weekID=&ddCourseName=&ddLabName=&ddWeeks=&ddWeek=');
+                    })
+                    .then(function (r2) {
+                      if (expired(r2)) { ExpBridge.fail(JSON.stringify({ kind: 'vpn', message: '' })); return; }
+                      var body = (r2.text || '').replace(/^\uFEFF/, '');
+                      if (r2.status !== 200 || body.indexOf('"rows"') < 0) {
+                        ExpBridge.fail(JSON.stringify({ kind: 'bad', message: '' + r2.status }));
+                        return;
+                      }
+                      ExpBridge.ok(body);
+                    });
+                })
+                .catch(function (e) {
+                  ExpBridge.fail(JSON.stringify({ kind: 'js', message: '' + (e && e.message ? e.message : e) }));
+                });
+            })()
+        """.trimIndent()
     }
 
     // ---------- 解析与合并（不依赖网络，可单测） ----------
@@ -187,7 +344,7 @@ object ExpImporter {
         )
     }
 
-    // ---------- 网络 ----------
+    // ---------- 网络（校内直连） ----------
 
     fun fetchSessions(uname: String, password: String): List<ExpSession> {
         fun post(path: String, body: String): String {
@@ -234,7 +391,7 @@ object ExpImporter {
             "page=1&rows=200&CourseID=&weeks=&labID=&weekID=&ddCourseName=&ddLabName=&ddWeeks=&ddWeek="
         )
         val sessions = parseSessions(data)
-        if (sessions.isEmpty()) throw ExpImportException("实验课系统里没有查到本学期已选的实验")
+        if (sessions.isEmpty()) throw ExpImportException("实验课系统里没有查到本学期已选的实验（如本学期实验已完成或已退课，属正常）")
         return sessions
     }
 }

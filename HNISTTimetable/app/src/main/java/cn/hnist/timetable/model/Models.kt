@@ -20,7 +20,8 @@ data class Course(
     val campus: String,
     val building: String,
     val room: String,
-    val colorIndex: Int
+    val colorIndex: Int,
+    val note: String = ""        // 备注（如实验课：课程名/实验类别/班级/学时），详情页展示
 ) {
     val endNode: Int get() = startNode + nodeCount - 1
 
@@ -55,6 +56,7 @@ data class Course(
         put("building", building)
         put("room", room)
         put("colorIndex", colorIndex)
+        put("note", note)
     }
 
     companion object {
@@ -77,7 +79,8 @@ data class Course(
                 campus = o.optString("campus"),
                 building = o.optString("building"),
                 room = o.optString("room"),
-                colorIndex = o.optInt("colorIndex", 0)
+                colorIndex = o.optInt("colorIndex", 0),
+                note = o.optString("note")
             )
         }
     }

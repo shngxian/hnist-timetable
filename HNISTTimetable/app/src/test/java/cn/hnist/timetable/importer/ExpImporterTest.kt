@@ -134,4 +134,50 @@ class ExpImporterTest {
         val dianbiao = merged.courses.first { it.courseName == "电表的改装与定标" }
         assertEquals(3, dianbiao.weeks.single())                // 按官方周次第 3 周，而不是错位的第 2 周
     }
+
+    // ---------- 校外：学校 WebVPN 地址改写 ----------
+
+    @Test
+    fun webVpnHostTokenMatchesRealLoginPageToken() {
+        // 期望值来自 vpn.hnist.cn 登录页里实抓的 /https/<token>/ 路径：
+        //   https://vpn.hnist.cn/https/57524476706e69737468656265737421380f42dfb2e93588062c3fd381b0298e/portal/login.html
+        // 算法：token = hex(IV + AES-128-CFB(host))，key = IV = 学校下发的
+        // __vpn_host_crypt_key / __vpn_host_crypt_iv = "WRDvpnisthebest!"
+        assertEquals(
+            "57524476706e69737468656265737421380f42dfb2e93588062c3fd381b0298e",
+            ExpImporter.vpnHostToken("sso.hnist.edu.cn")
+        )
+        assertEquals(
+            "57524476706e697374686562657374212c524c9db3e438955c6135da",
+            ExpImporter.vpnHostToken("g.alicdn.com")
+        )
+    }
+
+    @Test
+    fun webVpnUrlForLabSystem() {
+        // 校内 http://211.69.224.126:7100/BaseInfo/Index/ 在校外必须改写成
+        // https://vpn.hnist.cn/http-7100/<token>/BaseInfo/Index/
+        assertEquals(
+            "https://vpn.hnist.cn/http-7100/" +
+                "57524476706e69737468656265737421794d1cdfecbe72c940367486c6a8/BaseInfo/Index/",
+            ExpImporter.vpnUrl("/BaseInfo/Index/")
+        )
+        assertEquals(
+            "https://vpn.hnist.cn/http-7100/" +
+                "57524476706e69737468656265737421794d1cdfecbe72c940367486c6a8",
+            ExpImporter.vpnBaseUrl()
+        )
+    }
+
+    @Test
+    fun webVpnFetchScriptUsesSameOriginProxyAndEncryptedPassword() {
+        val js = ExpImporter.buildVpnFetchJs("20240000001", "secret")
+        assertTrue(js.contains("https://vpn.hnist.cn/http-7100/"))
+        assertTrue(js.contains("/BaseInfo/Login/ValidateLogin"))
+        assertTrue(js.contains("/XPK/StuCourseElectiveLook/LoadTableInfo"))
+        assertTrue(js.contains("ExpBridge.ok"))
+        // 明文密码不能出现在脚本里，必须是 AES 加密后的串
+        assertTrue(!js.contains("\"secret\""))
+        assertTrue(js.contains(ExpImporter.encryptPassword("secret")))
+    }
 }
